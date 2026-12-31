@@ -1,4 +1,5 @@
-import type { Booking, ConfirmationMessage } from "./booking.ts"
+import type { ConfirmationMessage } from "@reliable-delivery/shared/api"
+import type { Booking } from "./booking.ts"
 
 type GuestChannelOptions = {
   guestUrl: string

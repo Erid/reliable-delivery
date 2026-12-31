@@ -16,5 +16,5 @@
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["src", "guest", "tests", "scripts"]
+  "include": ["apps/booking-server", "apps/guest-device", "packages", "tests", "scripts"]
 }

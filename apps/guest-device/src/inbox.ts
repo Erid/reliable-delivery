@@ -1,6 +1,6 @@
 import { z } from "zod"
-import { confirmationMessageSchema, type ConfirmationMessage } from "../src/booking.ts"
-import { openJsonFile } from "../src/json-file.ts"
+import { confirmationMessageSchema, type ConfirmationMessage } from "@reliable-delivery/shared/api"
+import { openJsonFile } from "@reliable-delivery/shared/json-file"
 
 export type Inbox = Awaited<ReturnType<typeof openInbox>>
 

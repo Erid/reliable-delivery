@@ -1,8 +1,8 @@
 import { readFile, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { beforeEach, expect, test, vi } from "vitest"
-import type { Acknowledgement, ConfirmationMessage } from "../src/booking.ts"
-import { temporaryFolder } from "../tests/temporary-folder.ts"
+import type { Acknowledgement, ConfirmationMessage } from "@reliable-delivery/shared/api"
+import { temporaryFolder } from "@reliable-delivery/shared/testing"
 import { createGuestApp } from "./app.ts"
 import { openInbox } from "./inbox.ts"
 

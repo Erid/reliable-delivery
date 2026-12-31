@@ -13,7 +13,7 @@ caller ── POST /bookings ──▶ server ── save booking (pending) ─�
    data/bookings.json ◀── deliveredAt ◀── POST /acknowledgements ┘
 ```
 
-To follow the code, start with [src/delivery.ts](src/delivery.ts) (sending and retrying), then [src/booking-store.ts](src/booking-store.ts) and [src/json-file.ts](src/json-file.ts) (saving), then [guest/app.ts](guest/app.ts) (the simulated device). [tests/delivery.test.ts](tests/delivery.test.ts) runs both sides together through each failure.
+To follow the code, start with [apps/booking-server/src/delivery.ts](apps/booking-server/src/delivery.ts) (sending and retrying), then [apps/booking-server/src/booking-store.ts](apps/booking-server/src/booking-store.ts) and [packages/shared/src/json-file.ts](packages/shared/src/json-file.ts) (saving), then [apps/guest-device/src/app.ts](apps/guest-device/src/app.ts) (the simulated device). [tests/delivery.test.ts](tests/delivery.test.ts) runs both sides together through each failure.
 
 ## HOW TO RUN
 
