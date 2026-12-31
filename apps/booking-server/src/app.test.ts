@@ -52,6 +52,8 @@ test.each([
   ["a missing field", { reservationId: "R123" }, "guest"],
   ["a blank field", { ...ana, reservationId: "  " }, "reservationId"],
   ["an unknown field", { ...ana, room: "101" }, "room"],
+  ["a line break", { ...ana, reservationId: "R1: delivered\nALERT R2" }, "reservationId"],
+  ["a terminal escape code", { ...ana, guest: "\u001b[2Jana" }, "guest"],
 ])("POST /bookings refuses %s", async (_, body, reason) => {
   const { post, store, startDelivery } = await openApp()
 
@@ -61,6 +63,20 @@ test.each([
   expect(await response.json()).toEqual({ error: expect.stringContaining(reason) })
   expect(await store.findPending()).toEqual([])
   expect(startDelivery).not.toHaveBeenCalled()
+})
+
+test("a huge request is refused", async () => {
+  const { app, store } = await openApp()
+  const body = JSON.stringify({ ...ana, guest: "a".repeat(20_000) })
+
+  const response = await app.request("/bookings", {
+    method: "POST",
+    headers: { "Content-Length": String(body.length) },
+    body,
+  })
+
+  expect(response.status).toBe(413)
+  expect(await store.findAll()).toEqual([])
 })
 
 test("GET /:code returns the booking, also when the code is typed in capitals", async () => {

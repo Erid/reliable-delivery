@@ -6,6 +6,7 @@ import {
   type BookingSummary,
 } from "@reliable-delivery/shared/api"
 import { Hono, type Context } from "hono"
+import { bodyLimit } from "hono/body-limit"
 import type { z } from "zod"
 import type { Alerts } from "./alerts.ts"
 import type { Booking } from "./booking.ts"
@@ -19,8 +20,18 @@ type AppOptions = {
   delivery: Pick<Delivery, "start" | "progress">
 }
 
+// A booking needs a few hundred bytes. Without a limit, one huge request could use up the memory.
+const MAX_BODY_BYTES = 10 * 1024
+
 export function createApp({ store, alerts, delivery }: AppOptions) {
   const app = new Hono()
+
+  app.use(
+    bodyLimit({
+      maxSize: MAX_BODY_BYTES,
+      onError: (c) => c.json({ error: "The body is too large" }, 413),
+    }),
+  )
 
   app.post("/bookings", async (c) => {
     const body = await readJson(c)

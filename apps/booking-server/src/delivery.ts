@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises"
 import type { DeliveryProgress } from "@reliable-delivery/shared/api"
+import { describeError } from "@reliable-delivery/shared/describe-error"
 import type { Alerts } from "./alerts.ts"
 import type { Booking } from "./booking.ts"
 import type { BookingStore } from "./booking-store.ts"
@@ -41,7 +42,7 @@ export function createDelivery({
 
       deliver(booking)
         .catch((error: unknown) => {
-          console.error(`${reservationId}: delivery stopped unexpectedly: ${reason(error)}`)
+          console.error(`${reservationId}: delivery stopped unexpectedly: ${describeError(error)}`)
         })
         .finally(() => running.delete(confirmationCode))
     },
@@ -74,7 +75,7 @@ export function createDelivery({
         console.log(`${reservationId}: attempt ${attempt} sent, waiting for the acknowledgement`)
       } catch (error) {
         // Whatever went wrong, the guest still needs the confirmation, so carry on.
-        lastProblem = reason(error)
+        lastProblem = describeError(error)
         console.error(`${reservationId}: attempt ${attempt} failed: ${lastProblem}`)
       }
       const delay = retryDelay(attempt, firstRetryMs, maxRetryMs)
@@ -91,7 +92,7 @@ export function createDelivery({
       await alerts.raise(booking, attempts, problem)
     } catch (error) {
       // The next attempt raises it again.
-      console.error(`${booking.reservationId}: the alert wasn't saved: ${reason(error)}`)
+      console.error(`${booking.reservationId}: the alert wasn't saved: ${describeError(error)}`)
     }
   }
 }
@@ -99,8 +100,4 @@ export function createDelivery({
 /** Doubles after each attempt, up to the maximum. */
 export function retryDelay(attempt: number, firstRetryMs: number, maxRetryMs: number): number {
   return Math.min(firstRetryMs * 2 ** (attempt - 1), maxRetryMs)
-}
-
-function reason(error: unknown): string {
-  return error instanceof Error ? error.message : "unknown error"
 }

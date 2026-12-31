@@ -13,6 +13,20 @@ caller ── POST /bookings ──▶ server ── save booking (pending) ─�
    data/bookings.json ◀── deliveredAt ◀── POST /acknowledgements ┘
 ```
 
+**Key decisions**
+
+- The server may send a confirmation more than once, but the device keeps one copy, so the guest sees it once.
+- Only an acknowledgement with a secret token stops the sending. A message that was merely accepted doesn't count.
+- A booking is saved before it is sent, and the device saves a confirmation before acknowledging it. If either process crashes, nothing is lost.
+- Each decision about stored data is made and saved in one step, one at a time. Two requests can't get the same code.
+
+**Extras beyond the brief**
+
+- An alert after five attempts without an acknowledgement, while sending continues
+- Deliveries that resume after a restart, and bookings that are safe to repeat
+- A web page to run the scenarios, and `pnpm demo`, which kills both processes halfway
+- Limits on request size and characters, automated tests and GitHub Actions
+
 | Part                                       | What it is                                                                 |
 | ------------------------------------------ | -------------------------------------------------------------------------- |
 | [apps/booking-server](apps/booking-server) | The service: creates bookings and delivers their confirmations             |
@@ -78,21 +92,19 @@ curl -X PUT localhost:4000/mode -d '{"mode": "online"}'
 
 Stopping `pnpm guest` with Ctrl+C and starting it again does the same with a real outage. If the guest stays away for more than about 30 seconds, the server's terminal shows an `ALERT` and `data/alerts.json` has the details. Sending continues, and the alert is marked as resolved once the guest acknowledges.
 
-**3. The acknowledgement gets lost and both sides restart.** This is the hardest case: the guest has the confirmation, but the server doesn't know.
+**3. The acknowledgement gets lost.** Use `{"mode": "lose-ack"}` in the same way. The guest has the confirmation, the server keeps sending, and the inbox counts the repeats it ignored. `pnpm demo` runs this case with a restart of both sides.
+
+### Other ports
+
+`pnpm dev` always uses ports 3000, 4000 and 5173. If one is taken, start the parts in three terminals and tell each where the others are:
 
 ```sh
-curl -X PUT localhost:4000/mode -d '{"mode": "lose-ack"}'
-curl -X POST localhost:3000/bookings -H 'Content-Type: application/json' \
-  -d '{"reservationId": "R125", "guest": "eva@example.com"}'
+PORT=3001 GUEST_URL=http://localhost:4001 pnpm start
+PORT=4001 SERVER_URL=http://localhost:3001 pnpm guest
+SERVER_URL=http://localhost:3001 GUEST_URL=http://localhost:4001 pnpm ui
 ```
 
-Stop both terminals with Ctrl+C and start them again. The device starts `online`. The server resends R125, and the device recognises it, doesn't show it again and acknowledges it. The inbox still has one entry for R125, and sending the same booking again now answers `delivered`:
-
-```sh
-curl localhost:4000/confirmations
-curl -X POST localhost:3000/bookings -H 'Content-Type: application/json' \
-  -d '{"reservationId": "R125", "guest": "eva@example.com"}'
-```
+`DATA_DIR` changes where the first two keep their files.
 
 ### Server API
 
@@ -103,7 +115,7 @@ curl -X POST localhost:3000/bookings -H 'Content-Type: application/json' \
 | `GET /:code`                                            | `200 {confirmationCode, reservationId, guest, createdAt, deliveredAt}`, or `404`. `deliveredAt` is null until acknowledged         |
 | `POST /acknowledgements` `{confirmationCode, ackToken}` | `204`, also when repeated. A wrong code or token: `404`                                                                            |
 
-Invalid input gets `400` with the reason. `progress` has the attempts so far, the last problem and the time of the next attempt. `PORT`, `DATA_DIR`, `GUEST_URL` (server and page) and `SERVER_URL` (device and page) change the defaults.
+Invalid input gets `400` with the reason, and a body over 10 KB gets `413`. `progress` has the attempts so far, the last problem and the time of the next attempt.
 
 ## ASSUMPTIONS
 
@@ -123,7 +135,9 @@ Invalid input gets `400` with the reason. `progress` has the attempts so far, th
 
 **A code uses lowercase letters and digits without `0 o 1 l i`,** which are easy to confuse when read aloud. Lookups accept capitals. That leaves 28.6 million codes. By 10,000 bookings a collision is likely (about 83%), so each code is checked and saved in one step, and a taken one is replaced.
 
-**Storage is a JSON file, and one server process uses it.** Keeping bookings only in memory would forget pending guests on a restart. The file is replaced in one step, so a crash leaves the old version or the new one, never half. Changes run one at a time, which keeps codes unique when requests arrive together. The cost is that each change rewrites the whole file: fine for thousands of bookings, not for millions.
+**Storage is a JSON file, and one server process uses it.** Keeping bookings only in memory would forget pending guests on a restart. The file is replaced in one step, so a crash leaves the old version or the new one, never half. Changes run one at a time, which keeps codes unique when requests arrive together. A damaged file, alerts included, stops the server when it starts, because carrying on would overwrite it.
+
+**The file is what slows down first.** Each change waits its turn and rewrites the whole file. On an Apple M4 Pro, 1,000 bookings sent at the same moment were all accepted after 9 seconds and delivered after 14. Many acknowledgements took too long and were repeated, but every booking got its own code and nothing was lost or shown twice. That is enough for a small hotel, not for a large platform, which needs a database.
 
 **The contact is plain text.** It could be an email, a phone number or a device id; only the channel needs to understand it.
 
@@ -140,7 +154,7 @@ Invalid input gets `400` with the reason. `progress` has the attempts so far, th
 
 ## AI LOG
 
-I used Claude Code with Claude Opus 5.6 for the plan, the code, the tests and this README. It worked in steps, and I reviewed and committed each one.
+I used Claude Code with Claude Opus 5.6 for the plan, the code, the tests and this README. It worked in steps and stopped after each one, so that I could review the changes and commit them.
 
 **What I decided**
 
@@ -155,6 +169,7 @@ I used Claude Code with Claude Opus 5.6 for the plan, the code, the tests and th
 
 - The first plan claimed that one loop per booking needed no tracking. A booking created while the server starts could have got two loops. `start` now checks for a running one.
 - Node's JSON errors can quote the text around a mistake, which could have put a token in the logs. Those errors are now replaced with a fixed message.
+- When everything was finished, I asked for a review by a second AI agent that got the brief and the code, but not the first one's conclusions. It found no unmet requirement, but four smaller problems: an alert that didn't say why the connection failed, no limit on request size, line breaks that could fake a line in the log, and wrong instructions for changing the ports. The first agent reproduced and fixed them.
 
 **How the AI's work was checked**
 
@@ -163,11 +178,12 @@ I used Claude Code with Claude Opus 5.6 for the plan, the code, the tests and th
 
 ## TIME SPENT
 
-About 2 hours in total on 31 December 2026, from about 08:40 to 10:40, including planning and review. The start is my estimate. The rest comes from the clock and the commit times.
+About 2 hours 25 minutes in total on 31 December 2026, from about 08:40 to 10:33 and from 14:38 to 15:10, including planning and review. The start is my estimate. The rest comes from the clock and the commit times.
 
 | Step                                                | Time   |
 | --------------------------------------------------- | ------ |
 | Reading the brief and planning                      | 50 min |
 | The service, the simulated device, tests and README | 20 min |
 | Alerts, demo and CI                                 | 25 min |
-| Test page and new structure, including planning     | 25 min |
+| Test page and new structure, including planning     | 20 min |
+| Second review, fixes and final README               | 30 min |

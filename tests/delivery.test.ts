@@ -188,7 +188,7 @@ test("no log line contains the ack token, whatever goes wrong", async () => {
   expect(JSON.stringify(lines)).not.toContain(booking?.ackToken)
 })
 
-/** Starts both sides on the files in this folder, as src/server.ts and guest/server.ts do. */
+/** Starts both sides on the files in this folder, as the server.ts of each app does. */
 async function startSystem(folder: string) {
   const store = await openBookingStore(join(folder, "bookings.json"))
   const alerts = await openAlerts(join(folder, "alerts.json"))

@@ -1,11 +1,19 @@
 // The messages that the apps exchange over HTTP.
 import { z } from "zod"
 
+// A line break in an id could fake a line in the log, and other control characters can change what
+// a terminal shows.
+const singleLine = z
+  .string()
+  .trim()
+  .min(1)
+  .regex(/^\P{Cc}*$/u, "Control characters are not allowed")
+
 /** What a caller sends to create a booking. Unknown fields are refused, not silently dropped. */
 export const bookingRequestSchema = z.strictObject({
-  reservationId: z.string().trim().min(1).max(100),
+  reservationId: singleLine.max(100),
   // An email, a phone number or a device id: only the delivery channel needs to understand it.
-  guest: z.string().trim().min(1).max(254),
+  guest: singleLine.max(254),
 })
 
 /** Guests type codes by hand, so capitals are accepted. */

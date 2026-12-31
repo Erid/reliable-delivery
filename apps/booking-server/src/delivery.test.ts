@@ -75,11 +75,11 @@ test("progress shows the attempts so far and disappears once delivered", async (
   await vi.waitFor(() => expect(delivery.progress("a2b34")).toBeUndefined())
 })
 
-test("sending without an error is not enough to stop", async () => {
-  const { store, delivery, send } = await setUp({ firstRetryMs: 1 })
+test("without an acknowledgement it never stops sending", async () => {
+  const { store, delivery, send } = await setUp({ firstRetryMs: 1, maxRetryMs: 1 })
 
   delivery.start(booking)
-  await vi.waitFor(() => expect(send.mock.calls.length).toBeGreaterThanOrEqual(3))
+  await vi.waitFor(() => expect(send.mock.calls.length).toBeGreaterThanOrEqual(100))
 
   expect(await store.findPending()).toHaveLength(1)
 })
@@ -94,13 +94,13 @@ test("trouble with saving the alert doesn't stop the sending", async () => {
   expect(console.error).toHaveBeenCalledWith("R123: the alert wasn't saved: disk full")
 })
 
-async function setUp({ firstRetryMs }: { firstRetryMs: number }) {
+async function setUp(retries: { firstRetryMs: number; maxRetryMs?: number }) {
   const folder = await temporaryFolder()
   const store = await openBookingStore(join(folder, "bookings.json"))
   const alerts = await openAlerts(join(folder, "alerts.json"))
   await store.create(booking)
   const send = vi.fn<(booking: Booking) => Promise<void>>().mockResolvedValue()
-  const delivery = createDelivery({ store, alerts, send, firstRetryMs })
+  const delivery = createDelivery({ store, alerts, send, ...retries })
   onTestFinished(() => delivery.stop())
   return { store, alerts, delivery, send }
 }

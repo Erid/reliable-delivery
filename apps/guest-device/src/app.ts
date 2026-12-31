@@ -7,6 +7,7 @@ import {
   type DeviceMode,
   type InboxEntry,
 } from "@reliable-delivery/shared/api"
+import { describeError } from "@reliable-delivery/shared/describe-error"
 import type { Inbox } from "./inbox.ts"
 
 type GuestAppOptions = {
@@ -43,8 +44,7 @@ export function createGuestApp({ inbox, sendAck }: GuestAppOptions) {
     } else {
       // In the background and only once. If it fails, the server sends again and so do we.
       sendAck({ confirmationCode, ackToken }).catch((error: unknown) => {
-        const reason = error instanceof Error ? error.message : "unknown error"
-        console.error(`${reservationId}: acknowledgement failed: ${reason}`)
+        console.error(`${reservationId}: acknowledgement failed: ${describeError(error)}`)
       })
     }
     return c.body(null, 202)
