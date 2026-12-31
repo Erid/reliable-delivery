@@ -13,32 +13,50 @@ caller ── POST /bookings ──▶ server ── save booking (pending) ─�
    data/bookings.json ◀── deliveredAt ◀── POST /acknowledgements ┘
 ```
 
-To follow the code, start with [apps/booking-server/src/delivery.ts](apps/booking-server/src/delivery.ts) (sending and retrying), then [apps/booking-server/src/booking-store.ts](apps/booking-server/src/booking-store.ts) and [packages/shared/src/json-file.ts](packages/shared/src/json-file.ts) (saving), then [apps/guest-device/src/app.ts](apps/guest-device/src/app.ts) (the simulated device). [tests/delivery.test.ts](tests/delivery.test.ts) runs both sides together through each failure.
+| Part                                       | What it is                                                                 |
+| ------------------------------------------ | -------------------------------------------------------------------------- |
+| [apps/booking-server](apps/booking-server) | The service: creates bookings and delivers their confirmations             |
+| [apps/guest-device](apps/guest-device)     | The simulated guest's phone, which can be offline or lose acknowledgements |
+| [apps/test-console](apps/test-console)     | An optional web page to run the scenarios and watch both sides             |
+| [packages/shared](packages/shared)         | What they have in common: the messages they exchange and file storage      |
+| [tests](tests), [scripts](scripts)         | The server and the device running together, and the demo                   |
+
+The parts talk only over HTTP. The server and the device don't know that the page exists.
+
+To follow the code, start with [delivery.ts](apps/booking-server/src/delivery.ts) (sending and retrying), then [booking-store.ts](apps/booking-server/src/booking-store.ts) and [json-file.ts](packages/shared/src/json-file.ts) (saving), then the device's [app.ts](apps/guest-device/src/app.ts). [tests/delivery.test.ts](tests/delivery.test.ts) runs both sides together through each failure.
 
 ## HOW TO RUN
 
-You need Node 24 and pnpm 11. There is no build step and nothing to configure.
+You need Node 24 and pnpm 11. There is nothing to configure.
 
 ```sh
 pnpm install
-pnpm check    # formatting, types and all tests
+pnpm dev
+```
+
+Open http://localhost:5173. Each button on the page sets up a scenario and says what to look for: a normal booking, a guest who is offline, a lost acknowledgement, the same booking sent twice, and ten bookings at once. The page shows what the server knows next to what the guest sees.
+
+To see that a restart loses nothing, run "Lost acknowledgement", stop `pnpm dev` with Ctrl+C and start it again. The page reconnects by itself, the booking becomes delivered, and the guest still has one message.
+
+Without the page:
+
+```sh
+pnpm check    # formatting, types, all tests and the page's build
 pnpm demo     # the hardest case with real processes, about 5 seconds
 ```
 
-`pnpm demo` books while the guest is offline, loses the acknowledgement, kills both processes and starts them again. It then checks that the server knows about the delivery and that the guest has exactly one confirmation.
+`pnpm demo` books while the guest is offline, loses the acknowledgement, kills both processes and starts them again. It then checks that the server knows about the delivery and that the guest has exactly one confirmation. GitHub Actions runs both commands on every push to `main` and every pull request.
 
-GitHub Actions runs both commands on every push to `main` and every pull request.
+### With curl
 
-To try it by hand, follow the steps below.
-
-Start the server and the simulated guest device in two terminals:
+Start the server and the device in two terminals, so you can stop one without the other:
 
 ```sh
 pnpm start    # booking server, http://localhost:3000
 pnpm guest    # guest device, http://localhost:4000
 ```
 
-Use a third terminal for the examples. Delete the `data` folder while both are stopped to begin again.
+Use a third terminal for the examples. To begin again, stop both and delete the `data` folder.
 
 **1. A normal booking.** The response doesn't contain the code. The guest's terminal shows it, and so does the inbox.
 
@@ -78,13 +96,14 @@ curl -X POST localhost:3000/bookings -H 'Content-Type: application/json' \
 
 ### Server API
 
-| Request                                                 | Response                                                                                                                   |
-| ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `POST /bookings` `{reservationId, guest}`               | `201 {reservationId, status}`. The same booking again: `200`. The same reservation for another guest: `409`                |
-| `GET /:code`                                            | `200 {confirmationCode, reservationId, guest, createdAt, deliveredAt}`, or `404`. `deliveredAt` is null until acknowledged |
-| `POST /acknowledgements` `{confirmationCode, ackToken}` | `204`, also when repeated. A wrong code or token: `404`                                                                    |
+| Request                                                 | Response                                                                                                                           |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /bookings` `{reservationId, guest}`               | `201 {reservationId, status}`. The same booking again: `200`. The same reservation for another guest: `409`                        |
+| `GET /bookings`                                         | `200` with every booking, newest first: `{reservationId, status, createdAt, deliveredAt, progress, alert}`. No contact and no code |
+| `GET /:code`                                            | `200 {confirmationCode, reservationId, guest, createdAt, deliveredAt}`, or `404`. `deliveredAt` is null until acknowledged         |
+| `POST /acknowledgements` `{confirmationCode, ackToken}` | `204`, also when repeated. A wrong code or token: `404`                                                                            |
 
-Invalid input gets `400` with the reason. `PORT`, `DATA_DIR`, `GUEST_URL` (server) and `SERVER_URL` (guest) change the defaults.
+Invalid input gets `400` with the reason. `progress` has the attempts so far, the last problem and the time of the next attempt. `PORT`, `DATA_DIR`, `GUEST_URL` (server and page) and `SERVER_URL` (device and page) change the defaults.
 
 ## ASSUMPTIONS
 
@@ -98,7 +117,7 @@ Invalid input gets `400` with the reason. `PORT`, `DATA_DIR`, `GUEST_URL` (serve
 
 **After five attempts someone is alerted, but the server keeps trying.** It waits 1, 2, 4, 8 and 16 seconds, then 30 seconds between attempts. If the fifth attempt isn't acknowledged either, about 30 seconds after the booking, it raises one alert. Many systems would stop there and move the message to a dead-letter queue. The brief says to keep trying until the confirmation is acknowledged, and a phone that was off for an hour should still get its code, so the alert is an addition and not an end. Real waits would be minutes or hours; these are short so you can watch them.
 
-**An alert is an entry in `data/alerts.json` and an `ALERT` line in the log.** They stand in for a real alerting service. The entry has what someone needs to investigate or to tell the guest by hand: the reservation, contact, code, number of attempts, last problem and time. A booking gets one alert at most, also after a restart, and `resolvedAt` is filled in when the guest acknowledges after all. Attempts themselves aren't saved, so a restart begins again with short waits and counts to five again.
+**An alert is an entry in `data/alerts.json` and an `ALERT` line in the log.** They stand in for a real alerting service. The entry has what someone needs to investigate or to tell the guest by hand: the reservation, contact, code, number of attempts, last problem and time. A booking gets one alert at most, also after a restart, and `resolvedAt` is filled in when the guest acknowledges after all. Attempts themselves are only kept in memory, so a restart begins again with short waits and counts to five again.
 
 **One reservation has one confirmation.** Repeating a booking returns its status without a new code or delivery, so a caller can safely retry after a network error. The same reservation with a different guest is refused.
 
@@ -111,11 +130,13 @@ Invalid input gets `400` with the reason. `PORT`, `DATA_DIR`, `GUEST_URL` (serve
 ## NOT BUILT
 
 - **Protection for `GET /:code`.** This is the weakest point. Anyone can try codes, and a hit reveals a guest's contact. With 10,000 bookings, about 1 guess in 2,900 would hit. The brief asks for this endpoint, so it works as described. Before real use I'd add rate limiting and ask for a second detail, such as the guest's surname.
+- **A login for `GET /bookings`.** The page needs this list. It leaves out contacts and codes, but anyone can still see every reservation id. It also has no paging.
 - **Several server processes.** Each would overwrite the other's file. That needs a shared database with a unique index on the code.
-- **Acting on an alert.** Nobody is notified for real, and there is no screen or endpoint to list alerts, correct a mistyped contact or cancel a delivery. A mistyped contact is therefore retried forever, but someone knows about it.
+- **Acting on an alert.** Nobody is notified for real. The page shows alerts, but nothing lets you correct a mistyped contact or cancel a delivery. A mistyped contact is therefore retried forever, but someone knows about it.
 - **Spreading out retries.** After a restart, every pending confirmation is sent at once. With many of them I'd add random delays and a limit on simultaneous sends.
 - **Safety against a power cut.** The file's contents are flushed to disk, but the folder entry isn't, so a power cut right after a save could bring back the previous version. A crash of the process can't.
-- **Encryption of stored contacts, and a UI.** Neither helps to show reliable delivery.
+- **Encryption of stored contacts.** It wouldn't help to show reliable delivery.
+- **Tests for the page.** Its types and build are checked, and I tried every scenario in a browser.
 
 ## AI LOG
 
@@ -128,6 +149,7 @@ I used Claude Code with Claude Opus 5.6 for the plan, the code, the tests and th
 - I chose to make repeated bookings safe instead of rejecting them.
 - I sent the first plan back with changes: prevent two delivery loops for one booking, keep the first delivery time when an acknowledgement is repeated, make sure no background error can abandon a booking, keep the token out of logs and responses, move the guest's contact from the URL to the body, and test a lost acknowledgement followed by a restart of both sides.
 - After reading the finished README, I asked for a limit of five attempts and an alert. The AI pointed out that stopping would break the brief's rule to keep trying, so I chose to alert after five attempts and continue.
+- With the core finished, I asked for a simple page to try the scenarios, kept completely separate, and for a structure that makes each part easy to identify. I suggested a pnpm workspace with React, Tailwind and shadcn. The AI proposed the division into `apps/` and `packages/`, and I approved the plan first.
 
 **What was wrong and got corrected**
 
@@ -137,19 +159,15 @@ I used Claude Code with Claude Opus 5.6 for the plan, the code, the tests and th
 **How the AI's work was checked**
 
 - Besides running the tests, the AI broke the main guarantees on purpose, one at a time, such as removing the save queue or acknowledging before saving. Tests failed each time.
-- It ran the real processes through an outage, a lost acknowledgement and `kill -9` on both sides.
+- It ran the real processes through an outage, a lost acknowledgement and `kill -9` on both sides, and ran every scenario on the page in Chrome.
 
 ## TIME SPENT
 
-About 1 hour 30 minutes in total on 31 December 2026, from about 08:40 to 10:10, including planning and review. The start is my estimate. The rest comes from the clock and the commit times.
+About 2 hours in total on 31 December 2026, from about 08:40 to 10:40, including planning and review. The start is my estimate. The rest comes from the clock and the commit times.
 
-| Step                                              | Time   |
-| ------------------------------------------------- | ------ |
-| Reading the brief, planning and revising the plan | 48 min |
-| Project setup                                     | 1 min  |
-| Storage and unique codes                          | 4 min  |
-| HTTP API                                          | 3 min  |
-| Delivery, guest simulator and integration tests   | 5 min  |
-| README and a run-through from a new clone         | 4 min  |
-| Reviewing the README and adding alerts            | 15 min |
-| Demo, CI and a final check from a new clone       | 10 min |
+| Step                                                | Time   |
+| --------------------------------------------------- | ------ |
+| Reading the brief and planning                      | 50 min |
+| The service, the simulated device, tests and README | 20 min |
+| Alerts, demo and CI                                 | 25 min |
+| Test page and new structure, including planning     | 25 min |

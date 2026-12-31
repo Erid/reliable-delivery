@@ -16,9 +16,11 @@ After imports and essential types, put the main exported function first. Follow 
 ## Project layout
 
 - `apps/` holds what runs: `booking-server` is the service and `guest-device` simulates the guest's phone. They talk only over HTTP and never import each other.
+- `apps/test-console` is a web page for trying the scenarios. It uses the HTTP APIs and imports only types from `packages/shared`. Nothing else may depend on it. Its `src/components/ui/` comes from shadcn; add a component with `pnpm dlx shadcn add <name>` inside `apps/test-console`, and don't edit it by hand.
 - `packages/shared` holds what the apps have in common: the messages they exchange (`api.ts`) and file storage (`json-file.ts`). The stored booking stays private to the server.
 - A unit test sits beside its file as `<name>.test.ts`. Tests that run the server and the guest together are in `tests/`.
 - Infer types from Zod with `z.infer`. Never restate a shape by hand.
+- Name files in lower case with hyphens, React components included: `app.tsx`, `scenario-picker.tsx`.
 - Split a file by responsibility, never to reach a number of lines.
 - Node runs the TypeScript directly: import with the `.ts` extension, and don't use enums or parameter properties.
 
@@ -32,7 +34,7 @@ After imports and essential types, put the main exported function first. Follow 
 
 ## Finish a change
 
-- Run `pnpm fix`, then `pnpm check`. Run `pnpm demo` too after a change to delivery, the guest device or either `server.ts`. Cover the failure path as well as success.
+- Run `pnpm fix`, then `pnpm check`. Run `pnpm demo` too after a change to delivery, the guest device or either `server.ts`. After a change to the page, try it with `pnpm dev`, because it has no tests. Cover the failure path as well as success.
 - Keep the README true, and its commands executable.
 - Report what changed, what ran and any remaining gaps.
 - The user reviews and commits. Don't commit or push unless asked. End the report with a commit message to paste, in the form `type(scope): subject`: imperative, lower case, no full stop. Add a list of what was done, and why where it isn't obvious. Describe only what the diff contains.
