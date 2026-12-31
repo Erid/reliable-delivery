@@ -23,5 +23,8 @@ export const bookingSchema = z.object({
   ackToken: z.uuid(),
 })
 
+/** What the guest's device sends back once it has saved the confirmation. */
+export const acknowledgementSchema = bookingSchema.pick({ confirmationCode: true, ackToken: true })
+
 export type BookingRequest = z.infer<typeof bookingRequestSchema>
 export type Booking = z.infer<typeof bookingSchema>

@@ -1,0 +1,183 @@
+import { rm } from "node:fs/promises"
+import { join } from "node:path"
+import { expect, onTestFinished, test, vi } from "vitest"
+import { temporaryFolder } from "../tests/temporary-folder.ts"
+import { createApp } from "./app.ts"
+import { openBookingStore } from "./booking-store.ts"
+
+const ana = { reservationId: "R123", guest: "ana@example.com" }
+
+test("POST /bookings saves the booking and starts its delivery without returning the code", async () => {
+  const { post, startDelivery, onlyBooking } = await openApp()
+
+  const response = await post("/bookings", ana)
+
+  expect(response.status).toBe(201)
+  expect(await response.json()).toEqual({ reservationId: "R123", status: "pending" })
+  const booking = await onlyBooking()
+  expect(booking).toMatchObject(ana)
+  expect(startDelivery.mock.calls).toEqual([[booking.confirmationCode]])
+})
+
+test("a repeated POST answers with the current status and delivers nothing new", async () => {
+  const { post, startDelivery, onlyBooking } = await openApp()
+  await post("/bookings", ana)
+  const { confirmationCode, ackToken } = await onlyBooking()
+
+  const whilePending = await post("/bookings", ana)
+  expect(whilePending.status).toBe(200)
+  expect(await whilePending.json()).toEqual({ reservationId: "R123", status: "pending" })
+
+  await post("/acknowledgements", { confirmationCode, ackToken })
+  const afterDelivery = await post("/bookings", ana)
+  expect(afterDelivery.status).toBe(200)
+  expect(await afterDelivery.json()).toEqual({ reservationId: "R123", status: "delivered" })
+  expect(startDelivery).toHaveBeenCalledTimes(1)
+})
+
+test("a reservation booked for another guest is a conflict", async () => {
+  const { post, startDelivery } = await openApp()
+  await post("/bookings", ana)
+
+  const response = await post("/bookings", { ...ana, guest: "luis@example.com" })
+
+  expect(response.status).toBe(409)
+  expect(startDelivery).toHaveBeenCalledTimes(1)
+})
+
+test.each([
+  ["invalid JSON", "{oops", "valid JSON"],
+  ["a missing field", { reservationId: "R123" }, "guest"],
+  ["a blank field", { ...ana, reservationId: "  " }, "reservationId"],
+  ["an unknown field", { ...ana, room: "101" }, "room"],
+])("POST /bookings refuses %s", async (_, body, reason) => {
+  const { post, store, startDelivery } = await openApp()
+
+  const response = await post("/bookings", body)
+
+  expect(response.status).toBe(400)
+  expect(await response.json()).toEqual({ error: expect.stringContaining(reason) })
+  expect(await store.findPending()).toEqual([])
+  expect(startDelivery).not.toHaveBeenCalled()
+})
+
+test("GET /:code returns the booking, also when the code is typed in capitals", async () => {
+  const { app, post, onlyBooking } = await openApp()
+  await post("/bookings", ana)
+  const { confirmationCode, createdAt } = await onlyBooking()
+
+  for (const code of [confirmationCode, confirmationCode.toUpperCase()]) {
+    const response = await app.request(`/${code}`)
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({
+      ...ana,
+      confirmationCode,
+      createdAt,
+      deliveredAt: null,
+    })
+  }
+})
+
+test.each(["/zzzzz", "/abc", "/constructor"])("GET %s finds no booking", async (path) => {
+  const { app } = await openApp()
+  expect((await app.request(path)).status).toBe(404)
+})
+
+test("an acknowledgement marks the booking as delivered and can be repeated", async () => {
+  const { app, post, onlyBooking } = await openApp()
+  await post("/bookings", ana)
+  const { confirmationCode, ackToken } = await onlyBooking()
+
+  expect((await post("/acknowledgements", { confirmationCode, ackToken })).status).toBe(204)
+  expect((await post("/acknowledgements", { confirmationCode, ackToken })).status).toBe(204)
+
+  const details = await (await app.request(`/${confirmationCode}`)).json()
+  expect(details).toMatchObject({ deliveredAt: expect.any(String) })
+})
+
+test("a wrong token and a wrong code get the same answer and deliver nothing", async () => {
+  const { post, onlyBooking } = await openApp()
+  await post("/bookings", ana)
+  const { confirmationCode, ackToken } = await onlyBooking()
+
+  const wrongToken = await post("/acknowledgements", {
+    confirmationCode,
+    ackToken: crypto.randomUUID(),
+  })
+  const wrongCode = await post("/acknowledgements", { confirmationCode: "zzzzz", ackToken })
+
+  expect(wrongToken.status).toBe(404)
+  expect(wrongCode.status).toBe(404)
+  expect(await wrongToken.json()).toEqual(await wrongCode.json())
+  expect((await onlyBooking()).deliveredAt).toBeNull()
+})
+
+test("nothing is delivered when the booking can't be saved", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {})
+  const { post, folder, store, startDelivery } = await openApp()
+  await rm(folder, { recursive: true })
+
+  const response = await post("/bookings", ana)
+
+  expect(response.status).toBe(500)
+  expect(await store.findPending()).toEqual([])
+  expect(startDelivery).not.toHaveBeenCalled()
+})
+
+test("no response or log line contains the ack token", async () => {
+  const errorLog = vi.spyOn(console, "error").mockImplementation(() => {})
+  const { app, post, folder, onlyBooking } = await openApp()
+  const responses = [await post("/bookings", ana)]
+  const { confirmationCode, ackToken } = await onlyBooking()
+
+  responses.push(
+    await post("/bookings", ana),
+    await post("/bookings", { ...ana, guest: "luis@example.com" }),
+    await post("/bookings", { ...ana, ackToken }),
+    await post("/bookings", `{"ackToken":${ackToken}}`),
+    await post("/acknowledgements", `{"ackToken":${ackToken}}`),
+    await post("/acknowledgements", { confirmationCode: "nope", ackToken }),
+    await post("/acknowledgements", { confirmationCode: "zzzzz", ackToken }),
+    await app.request(`/${confirmationCode}`),
+  )
+  await rm(folder, { recursive: true })
+  const failedSave = await post("/acknowledgements", { confirmationCode, ackToken })
+  expect(failedSave.status).toBe(500)
+  responses.push(failedSave)
+
+  for (const response of responses) {
+    const headers = JSON.stringify([...response.headers])
+    expect(headers + (await response.text())).not.toContain(ackToken)
+  }
+  expect(errorLog).toHaveBeenCalled()
+  expect(JSON.stringify(errorLog.mock.calls)).not.toContain(ackToken)
+})
+
+async function openApp() {
+  onTestFinished(() => {
+    vi.restoreAllMocks()
+  })
+  const folder = await temporaryFolder()
+  const store = await openBookingStore(join(folder, "bookings.json"))
+  const startDelivery = vi.fn<(confirmationCode: string) => void>()
+  const app = createApp({ store, startDelivery })
+
+  return {
+    app,
+    folder,
+    store,
+    startDelivery,
+    /** Sends a string as it is, so a test can send invalid JSON. */
+    post: async (path: string, body: unknown) =>
+      app.request(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: typeof body === "string" ? body : JSON.stringify(body),
+      }),
+    async onlyBooking() {
+      const [booking, ...others] = await store.findPending()
+      if (!booking || others.length > 0) throw new Error("Expected exactly one pending booking")
+      return booking
+    },
+  }
+}
