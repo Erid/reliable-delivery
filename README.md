@@ -27,6 +27,8 @@ pnpm demo     # the hardest case with real processes, about 5 seconds
 
 `pnpm demo` books while the guest is offline, loses the acknowledgement, kills both processes and starts them again. It then checks that the server knows about the delivery and that the guest has exactly one confirmation.
 
+GitHub Actions runs both commands on every push to `main` and every pull request.
+
 To try it by hand, follow the steps below.
 
 Start the server and the simulated guest device in two terminals:
@@ -139,7 +141,7 @@ I used Claude Code with Claude Opus 5.6 for the plan, the code, the tests and th
 
 ## TIME SPENT
 
-About 1 hour 20 minutes in total on 31 December 2026, from about 08:40 to 10:00, including planning and review. The start is my estimate. The rest comes from the clock and the commit times.
+About 1 hour 30 minutes in total on 31 December 2026, from about 08:40 to 10:10, including planning and review. The start is my estimate. The rest comes from the clock and the commit times.
 
 | Step                                              | Time   |
 | ------------------------------------------------- | ------ |
@@ -150,3 +152,4 @@ About 1 hour 20 minutes in total on 31 December 2026, from about 08:40 to 10:00,
 | Delivery, guest simulator and integration tests   | 5 min  |
 | README and a run-through from a new clone         | 4 min  |
 | Reviewing the README and adding alerts            | 15 min |
+| Demo, CI and a final check from a new clone       | 10 min |

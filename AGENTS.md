@@ -31,7 +31,7 @@ After imports and essential types, put the main exported function first. Follow 
 
 ## Finish a change
 
-- Run `pnpm fix`, then `pnpm check`. Cover the failure path as well as success.
+- Run `pnpm fix`, then `pnpm check`. Run `pnpm demo` too after a change to delivery, the guest device or either `server.ts`. Cover the failure path as well as success.
 - Keep the README true, and its commands executable.
 - Report what changed, what ran and any remaining gaps.
 - The user reviews and commits. Don't commit or push unless asked. End the report with a commit message to paste, in the form `type(scope): subject`: imperative, lower case, no full stop. Add a list of what was done, and why where it isn't obvious. Describe only what the diff contains.
