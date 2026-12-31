@@ -1,0 +1,68 @@
+import { join } from "node:path"
+import { beforeEach, expect, onTestFinished, test, vi } from "vitest"
+import { temporaryFolder } from "../tests/temporary-folder.ts"
+import type { Booking } from "./booking.ts"
+import { openBookingStore } from "./booking-store.ts"
+import { createDelivery, retryDelay } from "./delivery.ts"
+
+const booking: Booking = {
+  confirmationCode: "a2b34",
+  reservationId: "R123",
+  guest: "ana@example.com",
+  createdAt: "2026-12-31T10:00:00.000Z",
+  deliveredAt: null,
+  ackToken: "7d8a1f0e-4c55-4c1b-9d0f-3a1b2c4d5e6f",
+}
+
+beforeEach(() => {
+  vi.spyOn(console, "log").mockImplementation(() => {})
+  vi.spyOn(console, "error").mockImplementation(() => {})
+  return () => vi.restoreAllMocks()
+})
+
+test("the wait doubles after each attempt, up to the maximum", () => {
+  const delays = [1, 2, 3, 4, 5, 6, 7, 5000].map((attempt) => retryDelay(attempt, 1_000, 30_000))
+  expect(delays).toEqual([1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000, 30_000])
+})
+
+test("starting a booking that is already being delivered does nothing", async () => {
+  const { delivery, send } = await setUp({ firstRetryMs: 60_000 })
+
+  delivery.start(booking)
+  delivery.start(booking)
+  await vi.waitFor(() => expect(send).toHaveBeenCalled())
+  delivery.start(booking)
+  await new Promise((resolve) => setTimeout(resolve, 30))
+
+  expect(send).toHaveBeenCalledTimes(1)
+})
+
+test("an unexpected error is logged and followed by another attempt", async () => {
+  const { store, delivery, send } = await setUp({ firstRetryMs: 1 })
+  vi.spyOn(store, "findByCode").mockRejectedValueOnce(new Error("disk trouble"))
+  send.mockRejectedValueOnce(new Error("bug in the channel"))
+
+  delivery.start(booking)
+  await vi.waitFor(() => expect(send.mock.calls.length).toBeGreaterThanOrEqual(2))
+
+  expect(console.error).toHaveBeenCalledWith("R123: attempt 1 failed: disk trouble")
+  expect(console.error).toHaveBeenCalledWith("R123: attempt 2 failed: bug in the channel")
+})
+
+test("sending without an error is not enough to stop", async () => {
+  const { store, delivery, send } = await setUp({ firstRetryMs: 1 })
+
+  delivery.start(booking)
+  await vi.waitFor(() => expect(send.mock.calls.length).toBeGreaterThanOrEqual(3))
+
+  expect(await store.findPending()).toHaveLength(1)
+})
+
+async function setUp({ firstRetryMs }: { firstRetryMs: number }) {
+  const store = await openBookingStore(join(await temporaryFolder(), "bookings.json"))
+  await store.create(booking)
+  const send = vi.fn<(booking: Booking) => Promise<void>>().mockResolvedValue()
+  const delivery = createDelivery({ store, send, firstRetryMs })
+  onTestFinished(() => delivery.stop())
+  return { store, delivery, send }
+}

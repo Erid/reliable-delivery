@@ -3,6 +3,7 @@ import { join } from "node:path"
 import { expect, onTestFinished, test, vi } from "vitest"
 import { temporaryFolder } from "../tests/temporary-folder.ts"
 import { createApp } from "./app.ts"
+import type { Booking } from "./booking.ts"
 import { openBookingStore } from "./booking-store.ts"
 
 const ana = { reservationId: "R123", guest: "ana@example.com" }
@@ -16,7 +17,7 @@ test("POST /bookings saves the booking and starts its delivery without returning
   expect(await response.json()).toEqual({ reservationId: "R123", status: "pending" })
   const booking = await onlyBooking()
   expect(booking).toMatchObject(ana)
-  expect(startDelivery.mock.calls).toEqual([[booking.confirmationCode]])
+  expect(startDelivery.mock.calls).toEqual([[booking]])
 })
 
 test("a repeated POST answers with the current status and delivers nothing new", async () => {
@@ -159,7 +160,7 @@ async function openApp() {
   })
   const folder = await temporaryFolder()
   const store = await openBookingStore(join(folder, "bookings.json"))
-  const startDelivery = vi.fn<(confirmationCode: string) => void>()
+  const startDelivery = vi.fn<(booking: Booking) => void>()
   const app = createApp({ store, startDelivery })
 
   return {

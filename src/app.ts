@@ -12,7 +12,7 @@ import { createBooking } from "./create-booking.ts"
 type AppOptions = {
   store: BookingStore
   /** Starts delivering in the background and returns at once. */
-  startDelivery: (confirmationCode: string) => void
+  startDelivery: (booking: Booking) => void
 }
 
 export function createApp({ store, startDelivery }: AppOptions) {
@@ -28,7 +28,7 @@ export function createApp({ store, startDelivery }: AppOptions) {
     if (outcome === "conflict") {
       return c.json({ error: "This reservation is already booked for another guest" }, 409)
     }
-    if (outcome === "created") startDelivery(booking.confirmationCode)
+    if (outcome === "created") startDelivery(booking)
     return c.json(toBookingStatus(booking), outcome === "created" ? 201 : 200)
   })
 
