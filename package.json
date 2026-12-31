@@ -8,14 +8,17 @@
     "node": ">=24"
   },
   "scripts": {
+    "dev": "pnpm run \"/^(start|guest|ui)$/\"",
     "start": "node apps/booking-server/src/server.ts",
     "guest": "node apps/guest-device/src/server.ts",
+    "ui": "pnpm --filter @reliable-delivery/test-console dev",
     "demo": "node scripts/demo.ts",
     "fix": "prettier --write .",
     "format:check": "prettier --check .",
-    "typecheck": "tsc",
+    "typecheck": "tsc && tsc -p apps/test-console",
     "test": "vitest run",
-    "check": "pnpm format:check && pnpm typecheck && pnpm test"
+    "check": "pnpm format:check && pnpm typecheck && pnpm test && pnpm build",
+    "build": "pnpm --filter @reliable-delivery/test-console build"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",
