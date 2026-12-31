@@ -30,3 +30,46 @@ export const confirmationMessageSchema = z.object({
 export type BookingRequest = z.infer<typeof bookingRequestSchema>
 export type Acknowledgement = z.infer<typeof acknowledgementSchema>
 export type ConfirmationMessage = z.infer<typeof confirmationMessageSchema>
+
+/** Ways in which the simulated device behaves. `lose-ack` receives, but its answer gets lost. */
+export const deviceModeSchema = z.enum(["online", "offline", "lose-ack"])
+export type DeviceMode = z.infer<typeof deviceModeSchema>
+
+// Responses. Nobody validates them, so they are plain types.
+
+/** Where a delivery stands. It lives in memory, so it starts again when the server restarts. */
+export type DeliveryProgress = {
+  attempts: number
+  lastProblem: string | null
+  nextAttemptAt: string | null
+}
+
+/** One line of the list of bookings. Leaves out the guest's contact and the code. */
+export type BookingSummary = {
+  reservationId: string
+  status: "pending" | "delivered"
+  createdAt: string
+  deliveredAt: string | null
+  progress: DeliveryProgress | null
+  alert: {
+    attempts: number
+    lastProblem: string
+    raisedAt: string
+    resolvedAt: string | null
+  } | null
+}
+
+/** What someone who knows the code can see. */
+export type BookingDetails = BookingRequest & {
+  confirmationCode: string
+  createdAt: string
+  deliveredAt: string | null
+}
+
+/** One message in the guest's inbox. */
+export type InboxEntry = BookingRequest & {
+  confirmationCode: string
+  receivedAt: string
+  /** How often the same confirmation came again and wasn't shown, since the device started. */
+  repeatsIgnored: number
+}

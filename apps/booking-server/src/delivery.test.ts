@@ -50,6 +50,31 @@ test("an unexpected error is logged and followed by another attempt", async () =
   expect(console.error).toHaveBeenCalledWith("R123: attempt 2 failed: bug in the channel")
 })
 
+test("progress shows the attempts so far and disappears once delivered", async () => {
+  const { store, delivery, send } = await setUp({ firstRetryMs: 50 })
+  send.mockRejectedValueOnce(new Error("device offline"))
+  expect(delivery.progress("a2b34")).toBeUndefined()
+
+  delivery.start(booking)
+  expect(delivery.progress("a2b34")).toMatchObject({ attempts: 0, lastProblem: null })
+  await vi.waitFor(() =>
+    expect(delivery.progress("a2b34")).toEqual({
+      attempts: 1,
+      lastProblem: "device offline",
+      nextAttemptAt: expect.any(String),
+    }),
+  )
+  await vi.waitFor(() =>
+    expect(delivery.progress("a2b34")).toMatchObject({
+      attempts: 2,
+      lastProblem: "sent, but not acknowledged",
+    }),
+  )
+
+  await store.acknowledge("a2b34", booking.ackToken)
+  await vi.waitFor(() => expect(delivery.progress("a2b34")).toBeUndefined())
+})
+
 test("sending without an error is not enough to stop", async () => {
   const { store, delivery, send } = await setUp({ firstRetryMs: 1 })
 

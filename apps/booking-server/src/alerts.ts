@@ -58,6 +58,11 @@ export async function openAlerts(path: string) {
       })
     },
 
+    async findByCode(confirmationCode: string): Promise<Alert | undefined> {
+      const alerts = await file.read()
+      return alerts[confirmationCode]
+    },
+
     async findOpen(): Promise<Alert[]> {
       return Object.values(await file.read()).filter(({ resolvedAt }) => resolvedAt === null)
     },

@@ -14,7 +14,7 @@ const dataDir = process.env.DATA_DIR ?? "data"
 const store = await openBookingStore(join(dataDir, "bookings.json"))
 const alerts = await openAlerts(join(dataDir, "alerts.json"))
 const delivery = createDelivery({ store, alerts, send: createGuestChannel({ guestUrl }) })
-const app = createApp({ store, startDelivery: delivery.start })
+const app = createApp({ store, alerts, delivery })
 
 // Listen first: a second server on the same port then fails here, before it sends anything.
 await once(serve({ fetch: app.fetch, port }), "listening")

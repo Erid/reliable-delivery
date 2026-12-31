@@ -2,9 +2,10 @@ import { rm } from "node:fs/promises"
 import { join } from "node:path"
 import { expect, onTestFinished, test, vi } from "vitest"
 import { temporaryFolder } from "@reliable-delivery/shared/testing"
+import { openAlerts } from "./alerts.ts"
 import { createApp } from "./app.ts"
-import type { Booking } from "./booking.ts"
 import { openBookingStore } from "./booking-store.ts"
+import type { Delivery } from "./delivery.ts"
 
 const ana = { reservationId: "R123", guest: "ana@example.com" }
 
@@ -84,6 +85,55 @@ test.each(["/zzzzz", "/abc", "/constructor"])("GET %s finds no booking", async (
   expect((await app.request(path)).status).toBe(404)
 })
 
+test("GET /bookings lists the newest first, with progress and alerts", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-31T10:00:00.000Z") })
+  onTestFinished(() => {
+    vi.useRealTimers()
+  })
+  vi.spyOn(console, "error").mockImplementation(() => {})
+  const { app, post, store, alerts, progress } = await openApp()
+  await post("/bookings", ana)
+  const [first] = await store.findAll()
+  await alerts.raise(first!, 5, "device offline")
+  vi.setSystemTime(new Date("2026-12-31T10:01:00.000Z"))
+  await store.acknowledge(first!.confirmationCode, first!.ackToken)
+  await post("/bookings", { reservationId: "R124", guest: "luis@example.com" })
+  const current = { attempts: 2, lastProblem: "device offline", nextAttemptAt: null }
+  progress.mockReturnValue(current)
+
+  const text = await (await app.request("/bookings")).text()
+
+  expect(JSON.parse(text)).toEqual([
+    {
+      reservationId: "R124",
+      status: "pending",
+      createdAt: "2026-12-31T10:01:00.000Z",
+      deliveredAt: null,
+      progress: current,
+      alert: null,
+    },
+    {
+      reservationId: "R123",
+      status: "delivered",
+      createdAt: "2026-12-31T10:00:00.000Z",
+      deliveredAt: "2026-12-31T10:01:00.000Z",
+      progress: null,
+      alert: {
+        attempts: 5,
+        lastProblem: "device offline",
+        raisedAt: "2026-12-31T10:00:00.000Z",
+        // Delivered is enough: the alert's own file is updated a little later.
+        resolvedAt: "2026-12-31T10:01:00.000Z",
+      },
+    },
+  ])
+  for (const { guest, confirmationCode, ackToken } of await store.findAll()) {
+    expect(text).not.toContain(guest)
+    expect(text).not.toContain(confirmationCode)
+    expect(text).not.toContain(ackToken)
+  }
+})
+
 test("an acknowledgement marks the booking as delivered and can be repeated", async () => {
   const { app, post, onlyBooking } = await openApp()
   await post("/bookings", ana)
@@ -140,6 +190,7 @@ test("no response or log line contains the ack token", async () => {
     await post("/acknowledgements", { confirmationCode: "nope", ackToken }),
     await post("/acknowledgements", { confirmationCode: "zzzzz", ackToken }),
     await app.request(`/${confirmationCode}`),
+    await app.request("/bookings"),
   )
   await rm(folder, { recursive: true })
   const failedSave = await post("/acknowledgements", { confirmationCode, ackToken })
@@ -160,13 +211,17 @@ async function openApp() {
   })
   const folder = await temporaryFolder()
   const store = await openBookingStore(join(folder, "bookings.json"))
-  const startDelivery = vi.fn<(booking: Booking) => void>()
-  const app = createApp({ store, startDelivery })
+  const alerts = await openAlerts(join(folder, "alerts.json"))
+  const startDelivery = vi.fn<Delivery["start"]>()
+  const progress = vi.fn<Delivery["progress"]>()
+  const app = createApp({ store, alerts, delivery: { start: startDelivery, progress } })
 
   return {
     app,
     folder,
     store,
+    alerts,
+    progress,
     startDelivery,
     /** Sends a string as it is, so a test can send invalid JSON. */
     post: async (path: string, body: unknown) =>

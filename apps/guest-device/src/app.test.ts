@@ -61,8 +61,30 @@ test("the inbox shows and stores the confirmation without its ack token", async 
   const response = await app.request("/confirmations")
 
   const { ackToken, ...visible } = message
-  expect(await response.json()).toEqual([{ ...visible, receivedAt: expect.any(String) }])
+  expect(await response.json()).toEqual([
+    { ...visible, receivedAt: expect.any(String), repeatsIgnored: 0 },
+  ])
   expect(await readFile(path, "utf8")).not.toContain(ackToken)
+})
+
+test("the inbox counts the repeats that the guest didn't see", async () => {
+  const { app, receive } = await setUp()
+  await receive()
+  await receive()
+  await receive()
+
+  const response = await app.request("/confirmations")
+
+  expect(await response.json()).toMatchObject([{ confirmationCode: "a2b34", repeatsIgnored: 2 }])
+})
+
+test("the mode can be changed and read", async () => {
+  const { app } = await setUp()
+  expect(await (await app.request("/mode")).json()).toEqual({ mode: "online" })
+
+  await app.request("/mode", { method: "PUT", body: '{"mode":"lose-ack"}' })
+
+  expect(await (await app.request("/mode")).json()).toEqual({ mode: "lose-ack" })
 })
 
 test("an unknown mode is refused", async () => {

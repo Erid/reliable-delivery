@@ -203,7 +203,7 @@ async function startSystem(folder: string) {
   const sendToGuest = vi.fn<typeof fetch>(async (url, init) => guestApp.request(String(url), init))
   const send = createGuestChannel({ guestUrl: "http://guest", fetch: sendToGuest, timeoutMs: 50 })
   const delivery = createDelivery({ store, alerts, send, firstRetryMs: 5, maxRetryMs: 20 })
-  const app = createApp({ store, startDelivery: delivery.start })
+  const app = createApp({ store, alerts, delivery })
   onTestFinished(() => delivery.stop())
   const unfinished = [...(await store.findPending()), ...(await alerts.findOpen())]
   unfinished.forEach(delivery.start)
