@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises"
+import type { DeliveryProgress } from "@reliable-delivery/shared/api"
 import type { Alerts } from "./alerts.ts"
 import type { Booking } from "./booking.ts"
 import type { BookingStore } from "./booking-store.ts"
@@ -14,6 +15,8 @@ type DeliveryOptions = {
   attemptsBeforeAlert?: number
 }
 
+export type Delivery = ReturnType<typeof createDelivery>
+
 type BookingReference = Pick<Booking, "confirmationCode" | "reservationId">
 
 export function createDelivery({
@@ -24,7 +27,8 @@ export function createDelivery({
   maxRetryMs = 30_000,
   attemptsBeforeAlert = 5,
 }: DeliveryOptions) {
-  const running = new Set<string>()
+  // The running deliveries by confirmation code, and how far each one is.
+  const running = new Map<string, DeliveryProgress>()
   const stopping = new AbortController()
 
   return {
@@ -33,13 +37,17 @@ export function createDelivery({
       const { confirmationCode, reservationId } = booking
       // Nothing is awaited between these two lines, so two calls can't both pass the check.
       if (running.has(confirmationCode)) return
-      running.add(confirmationCode)
+      running.set(confirmationCode, { attempts: 0, lastProblem: null, nextAttemptAt: null })
 
       deliver(booking)
         .catch((error: unknown) => {
           console.error(`${reservationId}: delivery stopped unexpectedly: ${reason(error)}`)
         })
         .finally(() => running.delete(confirmationCode))
+    },
+
+    progress(confirmationCode: string): DeliveryProgress | undefined {
+      return running.get(confirmationCode)
     },
 
     /** Ends every loop. Pending bookings stay saved, and the next start of the server resumes them. */
@@ -70,6 +78,8 @@ export function createDelivery({
         console.error(`${reservationId}: attempt ${attempt} failed: ${lastProblem}`)
       }
       const delay = retryDelay(attempt, firstRetryMs, maxRetryMs)
+      const nextAttemptAt = new Date(Date.now() + delay).toISOString()
+      running.set(confirmationCode, { attempts: attempt, lastProblem, nextAttemptAt })
       // Stopping interrupts the wait with an error; the loop condition then ends the loop.
       await sleep(delay, undefined, { signal: stopping.signal }).catch(() => {})
     }

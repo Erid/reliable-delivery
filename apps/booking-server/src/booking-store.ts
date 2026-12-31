@@ -36,6 +36,10 @@ export async function openBookingStore(path: string) {
       return bookings[code]
     },
 
+    async findAll(): Promise<Booking[]> {
+      return Object.values(await file.read())
+    },
+
     async findPending(): Promise<Booking[]> {
       const bookings = await file.read()
       return Object.values(bookings).filter(({ deliveredAt }) => deliveredAt === null)

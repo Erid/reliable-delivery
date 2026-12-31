@@ -1,6 +1,12 @@
 import { Hono, type Context } from "hono"
 import { z } from "zod"
-import { confirmationMessageSchema, type Acknowledgement } from "@reliable-delivery/shared/api"
+import {
+  confirmationMessageSchema,
+  deviceModeSchema,
+  type Acknowledgement,
+  type DeviceMode,
+  type InboxEntry,
+} from "@reliable-delivery/shared/api"
 import type { Inbox } from "./inbox.ts"
 
 type GuestAppOptions = {
@@ -8,12 +14,13 @@ type GuestAppOptions = {
   sendAck: (acknowledgement: Acknowledgement) => Promise<void>
 }
 
-const modeSchema = z.object({ mode: z.enum(["online", "offline", "lose-ack"]) })
+const modeSchema = z.object({ mode: deviceModeSchema })
 
 /** Simulates the guest's device, including the ways in which it can fail. */
 export function createGuestApp({ inbox, sendAck }: GuestAppOptions) {
   const app = new Hono()
-  let { mode }: z.infer<typeof modeSchema> = { mode: "online" }
+  let mode: DeviceMode = "online"
+  const repeats = new Map<string, number>()
 
   app.post("/confirmations", async (c) => {
     if (mode === "offline") return c.json({ error: "The device is offline" }, 503)
@@ -24,6 +31,7 @@ export function createGuestApp({ inbox, sendAck }: GuestAppOptions) {
     // Save before acknowledging. The server stops sending after the acknowledgement, so a device
     // that crashed in between would lose the confirmation for good.
     const isNew = await inbox.receive(message.data)
+    if (!isNew) repeats.set(confirmationCode, (repeats.get(confirmationCode) ?? 0) + 1)
     console.log(
       isNew
         ? `${guest} sees: "Reservation ${reservationId} is confirmed. Your code is ${confirmationCode}."`
@@ -42,7 +50,17 @@ export function createGuestApp({ inbox, sendAck }: GuestAppOptions) {
     return c.body(null, 202)
   })
 
-  app.get("/confirmations", async (c) => c.json(await inbox.list()))
+  app.get("/confirmations", async (c) => {
+    const entries = await inbox.list()
+    return c.json(
+      entries.map((entry): InboxEntry => ({
+        ...entry,
+        repeatsIgnored: repeats.get(entry.confirmationCode) ?? 0,
+      })),
+    )
+  })
+
+  app.get("/mode", (c) => c.json({ mode }))
 
   app.put("/mode", async (c) => {
     const body = modeSchema.safeParse(await readJson(c))

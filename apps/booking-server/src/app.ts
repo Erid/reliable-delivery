@@ -2,20 +2,24 @@ import {
   acknowledgementSchema,
   bookingRequestSchema,
   confirmationCodeSchema,
+  type BookingDetails,
+  type BookingSummary,
 } from "@reliable-delivery/shared/api"
 import { Hono, type Context } from "hono"
 import type { z } from "zod"
+import type { Alerts } from "./alerts.ts"
 import type { Booking } from "./booking.ts"
 import type { BookingStore } from "./booking-store.ts"
 import { createBooking } from "./create-booking.ts"
+import type { Delivery } from "./delivery.ts"
 
 type AppOptions = {
   store: BookingStore
-  /** Starts delivering in the background and returns at once. */
-  startDelivery: (booking: Booking) => void
+  alerts: Pick<Alerts, "findByCode">
+  delivery: Pick<Delivery, "start" | "progress">
 }
 
-export function createApp({ store, startDelivery }: AppOptions) {
+export function createApp({ store, alerts, delivery }: AppOptions) {
   const app = new Hono()
 
   app.post("/bookings", async (c) => {
@@ -28,8 +32,15 @@ export function createApp({ store, startDelivery }: AppOptions) {
     if (outcome === "conflict") {
       return c.json({ error: "This reservation is already booked for another guest" }, 409)
     }
-    if (outcome === "created") startDelivery(booking)
+    if (outcome === "created") delivery.start(booking)
     return c.json(toBookingStatus(booking), outcome === "created" ? 201 : 200)
+  })
+
+  app.get("/bookings", async (c) => {
+    const bookings = await store.findAll()
+    const summaries = await Promise.all(bookings.map(summarize))
+    const newestFirst = summaries.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    return c.json(newestFirst)
   })
 
   app.post("/acknowledgements", async (c) => {
@@ -60,6 +71,27 @@ export function createApp({ store, startDelivery }: AppOptions) {
   })
 
   return app
+
+  async function summarize(booking: Booking): Promise<BookingSummary> {
+    const { confirmationCode, createdAt, deliveredAt } = booking
+    const alert = await alerts.findByCode(confirmationCode)
+    const progress = deliveredAt === null ? delivery.progress(confirmationCode) : undefined
+    return {
+      ...toBookingStatus(booking),
+      createdAt,
+      deliveredAt,
+      progress: progress ?? null,
+      alert: alert
+        ? {
+            attempts: alert.attempts,
+            lastProblem: alert.lastProblem,
+            raisedAt: alert.raisedAt,
+            // The delivery closes the alert at its next wake-up, which can be 30 seconds later.
+            resolvedAt: alert.resolvedAt ?? deliveredAt,
+          }
+        : null,
+    }
+  }
 }
 
 async function readJson(c: Context): Promise<unknown> {
@@ -76,14 +108,17 @@ function describeIssues(error: z.ZodError): string {
     .join("; ")
 }
 
-// Both responses name their fields one by one, so ackToken can't slip in with the rest.
+// The responses name their fields one by one, so ackToken can't slip in with the rest.
 
 /** For the caller of POST. Leaves out the code, which only the guest should receive. */
-function toBookingStatus({ reservationId, deliveredAt }: Booking) {
+function toBookingStatus({
+  reservationId,
+  deliveredAt,
+}: Booking): Pick<BookingSummary, "reservationId" | "status"> {
   return { reservationId, status: deliveredAt === null ? "pending" : "delivered" }
 }
 
-function toBookingDetails(booking: Booking) {
+function toBookingDetails(booking: Booking): BookingDetails {
   const { confirmationCode, reservationId, guest, createdAt, deliveredAt } = booking
   return { confirmationCode, reservationId, guest, createdAt, deliveredAt }
 }
