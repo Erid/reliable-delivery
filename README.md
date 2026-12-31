@@ -22,7 +22,12 @@ You need Node 24 and pnpm 11. There is no build step and nothing to configure.
 ```sh
 pnpm install
 pnpm check    # formatting, types and all tests
+pnpm demo     # the hardest case with real processes, about 5 seconds
 ```
+
+`pnpm demo` books while the guest is offline, loses the acknowledgement, kills both processes and starts them again. It then checks that the server knows about the delivery and that the guest has exactly one confirmation.
+
+To try it by hand, follow the steps below.
 
 Start the server and the simulated guest device in two terminals:
 

@@ -10,6 +10,7 @@
   "scripts": {
     "start": "node src/server.ts",
     "guest": "node guest/server.ts",
+    "demo": "node scripts/demo.ts",
     "fix": "prettier --write .",
     "format:check": "prettier --check .",
     "typecheck": "tsc",
