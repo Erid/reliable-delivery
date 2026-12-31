@@ -51,7 +51,7 @@ curl -X POST localhost:3000/bookings -H 'Content-Type: application/json' \
 curl -X PUT localhost:4000/mode -d '{"mode": "online"}'
 ```
 
-Stopping `pnpm guest` with Ctrl+C and starting it again does the same with a real outage.
+Stopping `pnpm guest` with Ctrl+C and starting it again does the same with a real outage. If the guest stays away for more than about 30 seconds, the server's terminal shows an `ALERT` and `data/alerts.json` has the details. Sending continues, and the alert is marked as resolved once the guest acknowledges.
 
 **3. The acknowledgement gets lost and both sides restart.** This is the hardest case: the guest has the confirmation, but the server doesn't know.
 
@@ -89,7 +89,9 @@ Invalid input gets `400` with the reason. `PORT`, `DATA_DIR`, `GUEST_URL` (serve
 
 **An acknowledgement needs a secret token.** Codes are short enough to guess. Without a token, a stranger could acknowledge a confirmation that never arrived and stop its delivery. The token goes only to the device, and tests check that responses and logs never contain it.
 
-**The server never gives up.** It waits 1, 2, 4, 8 and 16 seconds, then 30 seconds between attempts, because the brief says to keep trying. A mistyped contact is therefore retried forever. Attempts appear in the log but aren't saved, so a restart begins again with short waits.
+**After five attempts someone is alerted, but the server keeps trying.** It waits 1, 2, 4, 8 and 16 seconds, then 30 seconds between attempts. If the fifth attempt isn't acknowledged either, about 30 seconds after the booking, it raises one alert. Many systems would stop there and move the message to a dead-letter queue. The brief says to keep trying until the confirmation is acknowledged, and a phone that was off for an hour should still get its code, so the alert is an addition and not an end. Real waits would be minutes or hours; these are short so you can watch them.
+
+**An alert is an entry in `data/alerts.json` and an `ALERT` line in the log.** They stand in for a real alerting service. The entry has what someone needs to investigate or to tell the guest by hand: the reservation, contact, code, number of attempts, last problem and time. A booking gets one alert at most, also after a restart, and `resolvedAt` is filled in when the guest acknowledges after all. Attempts themselves aren't saved, so a restart begins again with short waits and counts to five again.
 
 **One reservation has one confirmation.** Repeating a booking returns its status without a new code or delivery, so a caller can safely retry after a network error. The same reservation with a different guest is refused.
 
@@ -103,7 +105,7 @@ Invalid input gets `400` with the reason. `PORT`, `DATA_DIR`, `GUEST_URL` (serve
 
 - **Protection for `GET /:code`.** This is the weakest point. Anyone can try codes, and a hit reveals a guest's contact. With 10,000 bookings, about 1 guess in 2,900 would hit. The brief asks for this endpoint, so it works as described. Before real use I'd add rate limiting and ask for a second detail, such as the guest's surname.
 - **Several server processes.** Each would overwrite the other's file. That needs a shared database with a unique index on the code.
-- **An alert for guests who never acknowledge.** Someone should hear about a confirmation that is still pending after a day.
+- **Acting on an alert.** Nobody is notified for real, and there is no screen or endpoint to list alerts, correct a mistyped contact or cancel a delivery. A mistyped contact is therefore retried forever, but someone knows about it.
 - **Spreading out retries.** After a restart, every pending confirmation is sent at once. With many of them I'd add random delays and a limit on simultaneous sends.
 - **Safety against a power cut.** The file's contents are flushed to disk, but the folder entry isn't, so a power cut right after a save could bring back the previous version. A crash of the process can't.
 - **Encryption of stored contacts, and a UI.** Neither helps to show reliable delivery.
@@ -118,6 +120,7 @@ I used Claude Code with Claude Opus 5.6 for the plan, the code, the tests and th
 - I chose a separate acknowledgement request. The AI had recommended acknowledging in the webhook's reply.
 - I chose to make repeated bookings safe instead of rejecting them.
 - I sent the first plan back with changes: prevent two delivery loops for one booking, keep the first delivery time when an acknowledgement is repeated, make sure no background error can abandon a booking, keep the token out of logs and responses, move the guest's contact from the URL to the body, and test a lost acknowledgement followed by a restart of both sides.
+- After reading the finished README, I asked for a limit of five attempts and an alert. The AI pointed out that stopping would break the brief's rule to keep trying, so I chose to alert after five attempts and continue.
 
 **What was wrong and got corrected**
 
@@ -131,7 +134,7 @@ I used Claude Code with Claude Opus 5.6 for the plan, the code, the tests and th
 
 ## TIME SPENT
 
-About 1 hour 5 minutes in total on 31 December 2026, from about 08:40 to 09:45, including planning and review. The start is my estimate. The rest comes from the clock and the commit times.
+About 1 hour 20 minutes in total on 31 December 2026, from about 08:40 to 10:00, including planning and review. The start is my estimate. The rest comes from the clock and the commit times.
 
 | Step                                              | Time   |
 | ------------------------------------------------- | ------ |
@@ -141,3 +144,4 @@ About 1 hour 5 minutes in total on 31 December 2026, from about 08:40 to 09:45, 
 | HTTP API                                          | 3 min  |
 | Delivery, guest simulator and integration tests   | 5 min  |
 | README and a run-through from a new clone         | 4 min  |
+| Reviewing the README and adding alerts            | 15 min |

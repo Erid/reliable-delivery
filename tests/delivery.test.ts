@@ -1,8 +1,10 @@
+import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest"
 import { createGuestApp } from "../guest/app.ts"
 import { openInbox } from "../guest/inbox.ts"
 import { createAckSender } from "../guest/send-ack.ts"
+import { openAlerts } from "../src/alerts.ts"
 import { createApp } from "../src/app.ts"
 import { openBookingStore } from "../src/booking-store.ts"
 import { createDelivery } from "../src/delivery.ts"
@@ -111,6 +113,64 @@ test("a device that never answers doesn't stop the retries", async () => {
   expect(await system.inbox.list()).toHaveLength(1)
 })
 
+test("after five attempts someone is alerted once, and the guest still gets the confirmation", async () => {
+  const system = await startSystem(await temporaryFolder())
+  await system.setMode("offline")
+  await system.book()
+  const [booking] = await system.store.findPending()
+
+  await vi.waitFor(async () => expect(await system.alerts.findOpen()).toHaveLength(1))
+  const alertsWhenRaised = await system.alerts.findOpen()
+  expect(alertsWhenRaised).toEqual([
+    {
+      reservationId: "R123",
+      guest: "ana@example.com",
+      confirmationCode: booking?.confirmationCode,
+      attempts: 5,
+      lastProblem: "the guest's device answered 503",
+      raisedAt: expect.any(String),
+      resolvedAt: null,
+    },
+  ])
+
+  const sends = system.sendToGuest.mock.calls.length
+  await vi.waitFor(() => expect(system.sendToGuest.mock.calls.length).toBeGreaterThan(sends + 2))
+  expect(await system.alerts.findOpen()).toEqual(alertsWhenRaised)
+  expect(vi.mocked(console.error).mock.calls.filter(([line]) => line.startsWith("ALERT"))).toEqual([
+    [
+      "ALERT R123: not acknowledged after 5 attempts. Last problem: the guest's device answered 503",
+    ],
+  ])
+
+  await system.setMode("online")
+  await vi.waitFor(async () => expect(await system.alerts.findOpen()).toEqual([]))
+  expect(await system.pending()).toEqual([])
+  expect(await system.inbox.list()).toHaveLength(1)
+})
+
+test("a restart keeps the alert, and closes it if the booking was delivered meanwhile", async () => {
+  const folder = await temporaryFolder()
+  const before = await startSystem(folder)
+  await before.setMode("lose-ack")
+  await before.book()
+  await vi.waitFor(async () => expect(await before.alerts.findOpen()).toHaveLength(1))
+  const [alert] = await before.alerts.findOpen()
+  expect(alert?.lastProblem).toBe("sent, but not acknowledged")
+  before.stop()
+  // The acknowledgement is saved, but the server stops before closing the alert.
+  const [booking] = await before.pending()
+  await before.store.acknowledge(booking!.confirmationCode, booking!.ackToken)
+
+  const after = await startSystem(folder)
+
+  await vi.waitFor(async () => expect(await after.alerts.findOpen()).toEqual([]))
+  const saved = JSON.parse(await readFile(join(folder, "alerts.json"), "utf8"))
+  const { deliveredAt } = (await after.store.findByCode(booking!.confirmationCode))!
+  expect(saved).toEqual({ [booking!.confirmationCode]: { ...alert, resolvedAt: deliveredAt } })
+  expect(JSON.stringify(saved)).not.toContain(booking!.ackToken)
+  expect(after.sendToGuest).not.toHaveBeenCalled()
+})
+
 test("no log line contains the ack token, whatever goes wrong", async () => {
   const system = await startSystem(await temporaryFolder())
   await system.setMode("offline")
@@ -131,6 +191,7 @@ test("no log line contains the ack token, whatever goes wrong", async () => {
 /** Starts both sides on the files in this folder, as src/server.ts and guest/server.ts do. */
 async function startSystem(folder: string) {
   const store = await openBookingStore(join(folder, "bookings.json"))
+  const alerts = await openAlerts(join(folder, "alerts.json"))
   const inbox = await openInbox(join(folder, "guest-inbox.json"))
 
   const sendToServer = vi.fn<typeof fetch>(async (url, init) => app.request(String(url), init))
@@ -141,13 +202,15 @@ async function startSystem(folder: string) {
 
   const sendToGuest = vi.fn<typeof fetch>(async (url, init) => guestApp.request(String(url), init))
   const send = createGuestChannel({ guestUrl: "http://guest", fetch: sendToGuest, timeoutMs: 50 })
-  const delivery = createDelivery({ store, send, firstRetryMs: 5, maxRetryMs: 20 })
+  const delivery = createDelivery({ store, alerts, send, firstRetryMs: 5, maxRetryMs: 20 })
   const app = createApp({ store, startDelivery: delivery.start })
   onTestFinished(() => delivery.stop())
-  const pending = await store.findPending()
-  pending.forEach(delivery.start)
+  const unfinished = [...(await store.findPending()), ...(await alerts.findOpen())]
+  unfinished.forEach(delivery.start)
 
   return {
+    store,
+    alerts,
     inbox,
     sendToGuest,
     sendToServer,

@@ -1,6 +1,7 @@
 import { join } from "node:path"
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest"
 import { temporaryFolder } from "../tests/temporary-folder.ts"
+import { openAlerts } from "./alerts.ts"
 import type { Booking } from "./booking.ts"
 import { openBookingStore } from "./booking-store.ts"
 import { createDelivery, retryDelay } from "./delivery.ts"
@@ -58,11 +59,23 @@ test("sending without an error is not enough to stop", async () => {
   expect(await store.findPending()).toHaveLength(1)
 })
 
+test("trouble with saving the alert doesn't stop the sending", async () => {
+  const { alerts, delivery, send } = await setUp({ firstRetryMs: 1 })
+  vi.spyOn(alerts, "raise").mockRejectedValue(new Error("disk full"))
+
+  delivery.start(booking)
+  await vi.waitFor(() => expect(send.mock.calls.length).toBeGreaterThanOrEqual(7))
+
+  expect(console.error).toHaveBeenCalledWith("R123: the alert wasn't saved: disk full")
+})
+
 async function setUp({ firstRetryMs }: { firstRetryMs: number }) {
-  const store = await openBookingStore(join(await temporaryFolder(), "bookings.json"))
+  const folder = await temporaryFolder()
+  const store = await openBookingStore(join(folder, "bookings.json"))
+  const alerts = await openAlerts(join(folder, "alerts.json"))
   await store.create(booking)
   const send = vi.fn<(booking: Booking) => Promise<void>>().mockResolvedValue()
-  const delivery = createDelivery({ store, send, firstRetryMs })
+  const delivery = createDelivery({ store, alerts, send, firstRetryMs })
   onTestFinished(() => delivery.stop())
-  return { store, delivery, send }
+  return { store, alerts, delivery, send }
 }
