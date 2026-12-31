@@ -1,4 +1,4 @@
-import type { Acknowledgement } from "../src/booking.ts"
+import type { Acknowledgement } from "@reliable-delivery/shared/api"
 
 type AckSenderOptions = {
   serverUrl: string

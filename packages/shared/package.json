@@ -1,0 +1,13 @@
+{
+  "name": "@reliable-delivery/shared",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./api": "./src/api.ts",
+    "./json-file": "./src/json-file.ts",
+    "./testing": "./src/testing.ts"
+  },
+  "dependencies": {
+    "zod": "catalog:"
+  }
+}

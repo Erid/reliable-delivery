@@ -1,11 +1,11 @@
-import { Hono, type Context } from "hono"
-import type { z } from "zod"
 import {
   acknowledgementSchema,
   bookingRequestSchema,
   confirmationCodeSchema,
-  type Booking,
-} from "./booking.ts"
+} from "@reliable-delivery/shared/api"
+import { Hono, type Context } from "hono"
+import type { z } from "zod"
+import type { Booking } from "./booking.ts"
 import type { BookingStore } from "./booking-store.ts"
 import { createBooking } from "./create-booking.ts"
 

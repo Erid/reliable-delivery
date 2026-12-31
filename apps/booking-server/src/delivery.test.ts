@@ -1,6 +1,6 @@
 import { join } from "node:path"
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest"
-import { temporaryFolder } from "../tests/temporary-folder.ts"
+import { temporaryFolder } from "@reliable-delivery/shared/testing"
 import { openAlerts } from "./alerts.ts"
 import type { Booking } from "./booking.ts"
 import { openBookingStore } from "./booking-store.ts"

@@ -59,8 +59,8 @@ async function runDemo() {
 async function startBoth() {
   const guestEnv = { PORT: String(GUEST_PORT), SERVER_URL: serverUrl }
   const serverEnv = { PORT: String(SERVER_PORT), GUEST_URL: guestUrl }
-  await start("guest ", "guest/server.ts", guestEnv)
-  await start("server", "src/server.ts", serverEnv)
+  await start("guest ", "apps/guest-device/src/server.ts", guestEnv)
+  await start("server", "apps/booking-server/src/server.ts", serverEnv)
 }
 
 /** Resolves once the process prints its address, which it does when it accepts requests. */

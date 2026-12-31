@@ -1,5 +1,6 @@
 import { randomInt, randomUUID } from "node:crypto"
-import type { Booking, BookingRequest } from "./booking.ts"
+import type { BookingRequest } from "@reliable-delivery/shared/api"
+import type { Booking } from "./booking.ts"
 import type { BookingStore } from "./booking-store.ts"
 
 // Without 0, o, 1, l and i, which are easy to confuse when a guest reads a code aloud.

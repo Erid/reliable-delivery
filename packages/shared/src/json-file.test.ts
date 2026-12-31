@@ -2,7 +2,7 @@ import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { expect, test } from "vitest"
 import { z } from "zod"
-import { temporaryFolder } from "../tests/temporary-folder.ts"
+import { temporaryFolder } from "./testing.ts"
 import { openJsonFile } from "./json-file.ts"
 
 const numbers = z.array(z.number())

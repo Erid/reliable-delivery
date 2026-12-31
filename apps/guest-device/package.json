@@ -1,0 +1,11 @@
+{
+  "name": "@reliable-delivery/guest-device",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@hono/node-server": "catalog:",
+    "@reliable-delivery/shared": "workspace:*",
+    "hono": "catalog:",
+    "zod": "catalog:"
+  }
+}

@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { bookingSchema, type Booking } from "./booking.ts"
-import { openJsonFile } from "./json-file.ts"
+import { openJsonFile } from "@reliable-delivery/shared/json-file"
 
 export type BookingStore = Awaited<ReturnType<typeof openBookingStore>>
 

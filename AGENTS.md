@@ -15,7 +15,8 @@ After imports and essential types, put the main exported function first. Follow 
 
 ## Project layout
 
-- `src/` is the booking server and `guest/` is the simulated guest device. They share `src/json-file.ts` and the message schemas in `src/booking.ts`, and otherwise talk only over HTTP.
+- `apps/` holds what runs: `booking-server` is the service and `guest-device` simulates the guest's phone. They talk only over HTTP and never import each other.
+- `packages/shared` holds what the apps have in common: the messages they exchange (`api.ts`) and file storage (`json-file.ts`). The stored booking stays private to the server.
 - A unit test sits beside its file as `<name>.test.ts`. Tests that run the server and the guest together are in `tests/`.
 - Infer types from Zod with `z.infer`. Never restate a shape by hand.
 - Split a file by responsibility, never to reach a number of lines.

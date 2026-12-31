@@ -1,7 +1,7 @@
 import { rename } from "node:fs/promises"
 import { join } from "node:path"
 import { expect, test, vi } from "vitest"
-import { temporaryFolder } from "../tests/temporary-folder.ts"
+import { temporaryFolder } from "@reliable-delivery/shared/testing"
 import type { Booking } from "./booking.ts"
 import { openBookingStore } from "./booking-store.ts"
 

@@ -1,6 +1,6 @@
 import { Hono, type Context } from "hono"
 import { z } from "zod"
-import { confirmationMessageSchema, type Acknowledgement } from "../src/booking.ts"
+import { confirmationMessageSchema, type Acknowledgement } from "@reliable-delivery/shared/api"
 import type { Inbox } from "./inbox.ts"
 
 type GuestAppOptions = {
