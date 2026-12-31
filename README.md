@@ -1,0 +1,143 @@
+# Reliable delivery
+
+A small service that gives each booking a unique five-character confirmation code and delivers it to the guest. It keeps sending until the guest's device acknowledges the confirmation, through lost messages, offline devices and restarts, and the guest sees it only once.
+
+```
+caller ── POST /bookings ──▶ server ── save booking (pending) ──▶ data/bookings.json
+                               │ 201, without the code
+                               ▼
+                       delivery loop ── POST /confirmations ──▶ guest simulator
+                               ▲                                 │ 1. save in data/guest-inbox.json
+                               │ reads deliveredAt               │ 2. reply 202
+                               │ before each send                │ 3. acknowledge separately
+   data/bookings.json ◀── deliveredAt ◀── POST /acknowledgements ┘
+```
+
+To follow the code, start with [src/delivery.ts](src/delivery.ts) (sending and retrying), then [src/booking-store.ts](src/booking-store.ts) and [src/json-file.ts](src/json-file.ts) (saving), then [guest/app.ts](guest/app.ts) (the simulated device). [tests/delivery.test.ts](tests/delivery.test.ts) runs both sides together through each failure.
+
+## HOW TO RUN
+
+You need Node 24 and pnpm 11. There is no build step and nothing to configure.
+
+```sh
+pnpm install
+pnpm check    # formatting, types and all tests
+```
+
+Start the server and the simulated guest device in two terminals:
+
+```sh
+pnpm start    # booking server, http://localhost:3000
+pnpm guest    # guest device, http://localhost:4000
+```
+
+Use a third terminal for the examples. Delete the `data` folder while both are stopped to begin again.
+
+**1. A normal booking.** The response doesn't contain the code. The guest's terminal shows it, and so does the inbox.
+
+```sh
+curl -X POST localhost:3000/bookings -H 'Content-Type: application/json' \
+  -d '{"reservationId": "R123", "guest": "ana@example.com"}'
+curl localhost:4000/confirmations
+curl localhost:3000/a2b34    # use the code from the inbox
+```
+
+**2. The guest is offline.** The server's terminal shows the failed attempts. The confirmation arrives at the next attempt after the device returns, at most 30 seconds later.
+
+```sh
+curl -X PUT localhost:4000/mode -d '{"mode": "offline"}'
+curl -X POST localhost:3000/bookings -H 'Content-Type: application/json' \
+  -d '{"reservationId": "R124", "guest": "luis@example.com"}'
+curl -X PUT localhost:4000/mode -d '{"mode": "online"}'
+```
+
+Stopping `pnpm guest` with Ctrl+C and starting it again does the same with a real outage.
+
+**3. The acknowledgement gets lost and both sides restart.** This is the hardest case: the guest has the confirmation, but the server doesn't know.
+
+```sh
+curl -X PUT localhost:4000/mode -d '{"mode": "lose-ack"}'
+curl -X POST localhost:3000/bookings -H 'Content-Type: application/json' \
+  -d '{"reservationId": "R125", "guest": "eva@example.com"}'
+```
+
+Stop both terminals with Ctrl+C and start them again. The device starts `online`. The server resends R125, and the device recognises it, doesn't show it again and acknowledges it. The inbox still has one entry for R125, and sending the same booking again now answers `delivered`:
+
+```sh
+curl localhost:4000/confirmations
+curl -X POST localhost:3000/bookings -H 'Content-Type: application/json' \
+  -d '{"reservationId": "R125", "guest": "eva@example.com"}'
+```
+
+### Server API
+
+| Request                                                 | Response                                                                                                                   |
+| ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `POST /bookings` `{reservationId, guest}`               | `201 {reservationId, status}`. The same booking again: `200`. The same reservation for another guest: `409`                |
+| `GET /:code`                                            | `200 {confirmationCode, reservationId, guest, createdAt, deliveredAt}`, or `404`. `deliveredAt` is null until acknowledged |
+| `POST /acknowledgements` `{confirmationCode, ackToken}` | `204`, also when repeated. A wrong code or token: `404`                                                                    |
+
+Invalid input gets `400` with the reason. `PORT`, `DATA_DIR`, `GUEST_URL` (server) and `SERVER_URL` (guest) change the defaults.
+
+## ASSUMPTIONS
+
+**"Never receive the same confirmation twice" means that the guest never sees it twice.** The brief asks for this and for retrying until acknowledged. When an acknowledgement is lost, the server can't tell whether the confirmation arrived. Stopping could leave the guest with nothing, and sending again could deliver it twice. So the server may send more than once, and the device keeps one copy. The code is unique, so the device uses it to recognise a repeat, which it acknowledges again without showing.
+
+**The guest's device can remember.** It saves a confirmation before acknowledging it. The other order could lose the confirmation for good, because the server stops sending once it gets the acknowledgement. A guest who changes phones between a lost acknowledgement and the next attempt would see the confirmation again.
+
+**The channel is a webhook to a separate process, and the acknowledgement is a separate request.** This is how push services work: accepting a message doesn't prove that it reached the guest, so `202` doesn't count as delivery. Acknowledging in the webhook's own reply would be simpler, but an acknowledgement that came after the timeout would be ignored. WebSockets would need the open connection that the brief says not to assume.
+
+**An acknowledgement needs a secret token.** Codes are short enough to guess. Without a token, a stranger could acknowledge a confirmation that never arrived and stop its delivery. The token goes only to the device, and tests check that responses and logs never contain it.
+
+**The server never gives up.** It waits 1, 2, 4, 8 and 16 seconds, then 30 seconds between attempts, because the brief says to keep trying. A mistyped contact is therefore retried forever. Attempts appear in the log but aren't saved, so a restart begins again with short waits.
+
+**One reservation has one confirmation.** Repeating a booking returns its status without a new code or delivery, so a caller can safely retry after a network error. The same reservation with a different guest is refused.
+
+**A code uses lowercase letters and digits without `0 o 1 l i`,** which are easy to confuse when read aloud. Lookups accept capitals. That leaves 28.6 million codes. By 10,000 bookings a collision is likely (about 83%), so each code is checked and saved in one step, and a taken one is replaced.
+
+**Storage is a JSON file, and one server process uses it.** Keeping bookings only in memory would forget pending guests on a restart. The file is replaced in one step, so a crash leaves the old version or the new one, never half. Changes run one at a time, which keeps codes unique when requests arrive together. The cost is that each change rewrites the whole file: fine for thousands of bookings, not for millions.
+
+**The contact is plain text.** It could be an email, a phone number or a device id; only the channel needs to understand it.
+
+## NOT BUILT
+
+- **Protection for `GET /:code`.** This is the weakest point. Anyone can try codes, and a hit reveals a guest's contact. With 10,000 bookings, about 1 guess in 2,900 would hit. The brief asks for this endpoint, so it works as described. Before real use I'd add rate limiting and ask for a second detail, such as the guest's surname.
+- **Several server processes.** Each would overwrite the other's file. That needs a shared database with a unique index on the code.
+- **An alert for guests who never acknowledge.** Someone should hear about a confirmation that is still pending after a day.
+- **Spreading out retries.** After a restart, every pending confirmation is sent at once. With many of them I'd add random delays and a limit on simultaneous sends.
+- **Safety against a power cut.** The file's contents are flushed to disk, but the folder entry isn't, so a power cut right after a save could bring back the previous version. A crash of the process can't.
+- **Encryption of stored contacts, and a UI.** Neither helps to show reliable delivery.
+
+## AI LOG
+
+I used Claude Code with Claude Opus 5.6 for the plan, the code, the tests and this README. It worked in steps, and I reviewed and committed each one.
+
+**What I decided**
+
+- I asked for a plan before any code, and set the priorities: correct and simple over sophisticated.
+- I chose a separate acknowledgement request. The AI had recommended acknowledging in the webhook's reply.
+- I chose to make repeated bookings safe instead of rejecting them.
+- I sent the first plan back with changes: prevent two delivery loops for one booking, keep the first delivery time when an acknowledgement is repeated, make sure no background error can abandon a booking, keep the token out of logs and responses, move the guest's contact from the URL to the body, and test a lost acknowledgement followed by a restart of both sides.
+
+**What was wrong and got corrected**
+
+- The first plan claimed that one loop per booking needed no tracking. A booking created while the server starts could have got two loops. `start` now checks for a running one.
+- Node's JSON errors can quote the text around a mistake, which could have put a token in the logs. Those errors are now replaced with a fixed message.
+
+**How the AI's work was checked**
+
+- Besides running the tests, the AI broke the main guarantees on purpose, one at a time, such as removing the save queue or acknowledging before saving. Tests failed each time.
+- It ran the real processes through an outage, a lost acknowledgement and `kill -9` on both sides.
+
+## TIME SPENT
+
+About 1 hour 5 minutes in total on 31 December 2026, from about 08:40 to 09:45, including planning and review. The start is my estimate. The rest comes from the clock and the commit times.
+
+| Step                                              | Time   |
+| ------------------------------------------------- | ------ |
+| Reading the brief, planning and revising the plan | 48 min |
+| Project setup                                     | 1 min  |
+| Storage and unique codes                          | 4 min  |
+| HTTP API                                          | 3 min  |
+| Delivery, guest simulator and integration tests   | 5 min  |
+| README and a run-through from a new clone         | 4 min  |
